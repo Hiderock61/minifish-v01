@@ -7,6 +7,10 @@ name: MiniFish 2 phase 2 synthetic precheck (locked draft)
         description: Separately approved full workflow commit SHA
         required: true
         type: string
+      approved_relock_sha:
+        description: Full SHA of the approved relock commit and fixed tag target
+        required: true
+        type: string
 
 permissions: {}
 
@@ -20,10 +24,12 @@ jobs:
       contents: read
     env:
       APPROVED_WORKFLOW_SHA: ${{ inputs.approved_workflow_sha }}
+      APPROVED_RELOCK_SHA: ${{ inputs.approved_relock_sha }}
       ACTUAL_WORKFLOW_SHA: ${{ github.workflow_sha }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Prepare exact owner review comment
         run: python3 .github/scripts/method_c_phase2_gate.py prepare
@@ -40,10 +46,12 @@ jobs:
       contents: write
     env:
       APPROVED_WORKFLOW_SHA: ${{ inputs.approved_workflow_sha }}
+      APPROVED_RELOCK_SHA: ${{ inputs.approved_relock_sha }}
       ACTUAL_WORKFLOW_SHA: ${{ github.workflow_sha }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Verify reviewer and acquire fixed claim once
         id: claim
@@ -56,6 +64,8 @@ jobs:
         timeout-minutes: 2
         env:
           PRECLAIM_EVIDENCE: ${{ steps.claim.outputs.preclaim_evidence }}
+          CLAIM_EVIDENCE: ${{ steps.claim.outputs.claim_evidence }}
+          CLAIM_EVIDENCE_SHA256: ${{ steps.claim.outputs.claim_evidence_sha256 }}
         run: |
           set -euo pipefail
           /usr/bin/python3 -I -S -B - "$RUNNER_TEMP/mf2-phase2-evidence" <<'PY'
@@ -124,7 +134,7 @@ jobs:
               return state
 
           def snapshot():
-              data = {"schema": 2, "metadata": meta, "gates": gates, "observations": facts}
+              data = {"schema": 3, "metadata": meta, "gates": gates, "observations": facts}
               temp = evidence / "receipt.tmp"
               temp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
               temp.replace(evidence / "receipt.json")
@@ -183,10 +193,16 @@ jobs:
               probe = runpy.run_path(str(scripts / "method_c_phase2_preclaim_p1.py"))
               try:
                   manifest = contract["fixed_context"](os.environ)
+                  contract["check_checkout"](manifest)
                   meta["approval_contract"] = manifest
                   before = json.loads(os.environ["PRECLAIM_EVIDENCE"])
                   contract["check_preclaim_evidence"](manifest, before)
                   facts["preclaim_p1"] = before
+                  checksum = os.environ["CLAIM_EVIDENCE_SHA256"]
+                  facts["claim_evidence"] = contract["check_claim_evidence"](
+                      manifest, os.environ["CLAIM_EVIDENCE"], checksum
+                  )
+                  facts["claim_evidence_sha256"] = checksum
                   facts["formal_p1"] = probe["verify"](manifest)
                   return manifest["safety_policy"]["service"]
               except (contract["Hold"], probe["PreclaimHold"]) as err:
@@ -198,7 +214,7 @@ jobs:
               gates["P1"]["reason"] = str(err) if isinstance(err, Reject) else type(err).__name__
               facts["overall"] = "PREEXEC_GATE_INCOMPLETE"
           else:
-              gates["P1"] = {"status": "PASS", "reason": "preclaim evidence matched and capabilities re-observed"}
+              gates["P1"] = {"status": "PASS", "reason": "claim and preclaim evidence matched and capabilities re-observed"}
           evidence.mkdir(mode=0o700)
           snapshot()
           if gates["P1"]["status"] != "PASS":
