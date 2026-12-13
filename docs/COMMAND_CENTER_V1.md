@@ -1,5 +1,13 @@
 # 🛰️ 司令塔ブラウザ｜MiniFish Public Commander v1
 
+## MiniFish 2 方法Cのタイトル読取
+
+GitHub連携でこのリポジトリにIssueを書けるChatGPTで「MiniFish 2で https://example.com/ のタイトルを一度読んで、停止確認と結果を返して」と指示する。
+
+ChatGPTは `Hiderock61/minifish-v01` にタイトル `[MINIFISH 2 READ] Title` と本文 `{"mode":"read_only","url":"https://example.com/","goal":"公開タイトルを読む"}` でIssueを一件だけ作成する。委任済みアプリとアカウントを照合し、単回取得の記録を残してから実行する。
+
+結果は同じIssueの `MINIFISH_PHASE4_RESULT` コメントに返る。ChatGPTは対応するActions実行が成功・終了したこと、結果・停止証拠のハッシュとIssue番号が一致することを確認してから題名を返す。停止や返却の証拠がそろわない場合は、その状態を返す。
+
 ## 何が完成条件か
 このChatGPTから GitHub Issue を発行すると、GitHub ActionsのChromiumで登録済み公開サイトを一度だけ観測し、URL・タイトル・短い本文・監督検査・run_idをIssueへ返し、ChatGPTがその結果を読める。
 

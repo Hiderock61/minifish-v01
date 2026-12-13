@@ -1,0 +1,38 @@
+name: MiniFish 2 Method C title read
+
+"on":
+  issues:
+    types: [opened]
+
+permissions: {}
+
+concurrency:
+  group: minifish-2-live-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  title-read:
+    if: >-
+      github.repository == 'Hiderock61/minifish-v01' &&
+      github.actor_id == '113356792' && github.event.issue.user.id == 113356792 &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      startsWith(github.event.issue.title, '[MINIFISH 2 READ] ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install the existing Python import dependency
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mf2-python"
+          "$RUNNER_TEMP/mf2-python/bin/python" -m pip install 'playwright==1.50.0'
+      - name: Claim and verify one delegated title read
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: '"$RUNNER_TEMP/mf2-python/bin/python" -m minifish.method_c_live'
