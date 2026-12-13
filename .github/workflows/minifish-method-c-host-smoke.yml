@@ -1,0 +1,38 @@
+name: MiniFish 2 host boundary smoke
+
+"on":
+  push:
+    branches: [codex/mf2-final-host-smoke]
+    paths: [.github/workflows/minifish-method-c-host-smoke.yml, minifish/method_c_live_factory.py]
+
+permissions:
+  contents: read
+
+jobs:
+  host-smoke:
+    if: github.repository == 'Hiderock61/minifish-v01' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check the actual manager and cgroup using local HTML bytes
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import runpy
+
+          assert os.environ["GITHUB_SHA"] == os.environ["GITHUB_WORKFLOW_SHA"]
+          assert os.environ["RUNNER_ENVIRONMENT"] == "github-hosted"
+          factory = runpy.run_path("minifish/method_c_live_factory.py")
+          result = factory["execute"](int(os.environ["GITHUB_RUN_ID"]), Path(os.environ["RUNNER_TEMP"]),
+                                      broker_fetch=lambda: b"<!doctype html><title>Example Domain</title>")
+          assert result["title"] == "Example Domain"
+          assert result["stop"]["cgroup_population"] in {"empty", "removed"}
+          assert result["stop"]["survivors"] == result["stop"]["cleanup_faults"] == []
+          print("MF2_SYNTHETIC_HOST_PASS " + json.dumps(result, sort_keys=True))
+          PY
