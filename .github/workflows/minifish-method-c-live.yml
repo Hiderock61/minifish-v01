@@ -19,6 +19,7 @@ jobs:
       startsWith(github.event.issue.title, '[MINIFISH 2 READ] ')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    environment: mf2-diff24-private
     permissions:
       contents: write
       issues: write
