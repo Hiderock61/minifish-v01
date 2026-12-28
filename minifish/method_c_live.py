@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from .execution_right import run_approved_read_job
+from .diff24_preflight import SECRET_NAME, check_before, load_archive
 from .method_c_phase3 import (
     CLAIM_PREFIX, FIRST_URL, MAIN_REF, OWNER_ID, REPOSITORY, canonical,
     comment_matches, digest, is_owner, is_sha, parse_owned_read, ref_matches, strict_json,
@@ -46,7 +47,7 @@ def verified_stop(stop, run_id):
 
 
 def run_once(event, *, run_id: int, source_sha: str, request: Callable, preflight: Callable,
-             factory: Callable) -> dict:
+             factory: Callable, equipment_archive: bytes | None = None) -> dict:
     """Use a create-only claim and publish only after the outer observer proves STOP."""
     require(type(run_id) is int and 0 < run_id < 10**20 and is_sha(source_sha), "RUN_IDENTITY")
     legacy, job = parse_owned_read(event)
@@ -54,6 +55,7 @@ def run_once(event, *, run_id: int, source_sha: str, request: Callable, prefligh
     issue_path = f"/issues/{job.issue_number}"
     claim = CLAIM_PREFIX + job.job_id
     tag_path = "/git/ref/" + claim.removeprefix("refs/")
+    diff24_receipt = None
 
     def current_issue_matches():
         code, actual = request("GET", issue_path)
@@ -69,6 +71,7 @@ def run_once(event, *, run_id: int, source_sha: str, request: Callable, prefligh
         return ref_matches(request("GET", "/git/ref/heads/main"), MAIN_REF, source_sha)
 
     def acquire(payload):
+        nonlocal diff24_receipt
         if not current_issue_matches():
             return 0, None
         try:
@@ -82,6 +85,20 @@ def run_once(event, *, run_id: int, source_sha: str, request: Callable, prefligh
             return 409, None
         if not main_matches():
             return 0, None
+        # run_approved_read_job has already checked the trusted approval and
+        # exact purpose; the live Issue, hardware and new claim were checked
+        # above. Diff24 is an additional mandatory veto, not authorization.
+        try:
+            diff24_receipt = check_before(equipment_archive, goal_match=True,
+                                         permission=True, ready=True)
+        except Exception as error:
+            reason = str(error)
+            print("MF2_DIFF24_PREFLIGHT_HOLD " + (reason if re.fullmatch(r"[A-Z_]{1,100}", reason)
+                                                  else type(error).__name__), flush=True)
+            return 0, None
+        print("MF2_DIFF24_PREFLIGHT " + canonical(diff24_receipt), flush=True)
+        if not current_issue_matches() or not main_matches():
+            return 0, None
         try:
             code, body = request("POST", "/git/refs", payload)
             if code == 201 and not ref_matches(request("GET", tag_path), claim, source_sha):
@@ -91,6 +108,7 @@ def run_once(event, *, run_id: int, source_sha: str, request: Callable, prefligh
             require(main_matches(), "MAIN_CHANGED_DURING_CLAIM")
 
     def perform(_payload):
+        require(diff24_receipt is not None, "DIFF24_PREFLIGHT_REQUIRED")
         require(current_issue_matches(), "ISSUE_CHANGED_BEFORE_EXECUTION")
         try:
             observation = factory()
@@ -114,6 +132,7 @@ def run_once(event, *, run_id: int, source_sha: str, request: Callable, prefligh
             "request_app": DELEGATED_APP,
             "execution_actor": "github-actions[bot]", "run_id": run_id, "run_attempt": 1,
             "source_sha": source_sha, "claim_ref": claim, "result": result, "web_fetches": 1,
+            "diff24_preflight": diff24_receipt,
             "result_sha256": digest(result), "stop_sha256": digest(stop), "stop": stop,
         }
         print("MF2_LIVE_STOP_VERIFIED " + canonical(receipt), flush=True)
@@ -159,9 +178,11 @@ def main():
     request = runpy.run_path(str(root / ".github/scripts/method_c_phase2_gate.py"))["github_request"]
     event = strict_json(Path(env["GITHUB_EVENT_PATH"]).read_bytes())
     work = Path(env["RUNNER_TEMP"])
+    equipment_archive = load_archive(env.pop(SECRET_NAME, ""))
     outcome = run_once(event, run_id=int(run), source_sha=source, request=request,
                        preflight=lambda: preflight(int(run), work),
-                       factory=lambda: execute(int(run), work))
+                       factory=lambda: execute(int(run), work),
+                       equipment_archive=equipment_archive)
     print("MF2_LIVE_OUTCOME " + canonical(outcome), flush=True)
     return 0 if outcome["status"] == "RETURN_VERIFIED" else 1
 

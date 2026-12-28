@@ -1,10 +1,14 @@
 from copy import deepcopy
 import io
 import json
+import os
+from pathlib import Path
 import unittest
 from contextlib import redirect_stdout
+from unittest.mock import patch
 
 from minifish.method_c_live import run_once
+from minifish.diff24_preflight import ARCHIVE_SHA256, check_before
 
 
 SHA = "a" * 40
@@ -68,15 +72,34 @@ class LiveGateTests(unittest.TestCase):
         return {"url": "https://example.com/", "title": "Example Domain", "web_fetches": 1,
                 "source_sha256": "2" * 64, "stop": self.stop}
 
-    def result(self, preflight=lambda: None):
-        with redirect_stdout(io.StringIO()):
+    def result(self, preflight=lambda: None, *, force_missing=False, reject=False):
+        private = os.environ.get("MF2_TEST_DIFF24_EQUIPMENT_PATH")
+        archive = Path(private).read_bytes() if private and not force_missing else None
+
+        def equipment(data, **kw):
+            self.calls.append(("diff24", ""))
+            if reject:
+                raise ValueError("DIFF24_NOT_CANDIDATE")
+            if private or force_missing:
+                return check_before(data, **kw)
+            # Existing control-flow regression tests remain runnable in a
+            # public checkout; the real private original is tested separately.
+            return {"schema": "diff24.equipment/0.1", "mode": "before",
+                    "status": "CANDIDATE", "next_action": "EXECUTE_CANDIDATE",
+                    "archive_sha256": ARCHIVE_SHA256, "input_sha256": "a" * 64,
+                    "execution_authorized": False, "external_writes": 0}
+
+        with redirect_stdout(io.StringIO()), patch("minifish.method_c_live.check_before", side_effect=equipment):
             return run_once(self.event, run_id=42, source_sha=SHA, request=self.request,
-                            preflight=preflight, factory=self.factory)
+                            preflight=preflight, factory=self.factory, equipment_archive=archive)
 
     def test_delegated_title_returns_only_after_stop(self):
         out = self.result()
         self.assertEqual(out["status"], "RETURN_VERIFIED")
         self.assertEqual(out["receipt"]["authorization"], "predelegated_scope")
+        self.assertEqual(out["receipt"]["diff24_preflight"]["archive_sha256"], ARCHIVE_SHA256)
+        self.assertLess(self.calls.index(("diff24", "")), self.calls.index(("POST", "/git/refs")))
+        self.assertLess(self.calls.index(("POST", "/git/refs")), self.calls.index(("factory", "")))
         self.assertEqual(self.calls[-3:], [("GET", "/issues/123"), ("POST", "/issues/123/comments"),
                                           ("GET", "/issues/comments/9")])
 
@@ -99,6 +122,17 @@ class LiveGateTests(unittest.TestCase):
         self.current["performed_via_github_app"] = {"id": 7, "slug": "chatgpt-codex-connector"}
         self.assertEqual(self.result()["status"], "BLOCKED")
         self.assertIsNone(self.tag)
+        self.assertNotIn(("diff24", ""), self.calls)
+
+    def test_missing_private_original_never_claims_or_starts(self):
+        self.assertEqual(self.result(force_missing=True)["status"], "BLOCKED")
+        self.assertNotIn(("POST", "/git/refs"), self.calls)
+        self.assertNotIn(("factory", ""), self.calls)
+
+    def test_diff24_rejection_never_claims_or_starts(self):
+        self.assertEqual(self.result(reject=True)["status"], "BLOCKED")
+        self.assertNotIn(("POST", "/git/refs"), self.calls)
+        self.assertNotIn(("factory", ""), self.calls)
 
     def test_residual_prevents_return(self):
         self.stop["survivors"] = [55]
